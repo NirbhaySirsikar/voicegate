@@ -9,6 +9,8 @@ versions may contain breaking changes.
 
 ### Added
 
+- **closegate sign-off**: job deletion goes through closegate's POST /gate/tool-call (fail closed), with held deletions waiting for a second person (#30)
+
 - **voicegate-mcp**: read-only MCP tools (list_jobs, get_job, get_transcript) for agents, documented to run behind mpl-proxy (#36)
 
 - Synthetic call transcript examples with per-record labels and a deterministic Python exporter for RegLLM (#35).

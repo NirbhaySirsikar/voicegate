@@ -14,6 +14,7 @@ use voicegate_common::{AppConfig, ControlPlaneClient};
 pub struct AppState {
     /// Application configuration
     pub config: AppConfig,
+    pub closegate: Option<crate::closegate::Gate>,
 
     /// S3 client for storage
     pub s3: S3Client,
@@ -31,6 +32,7 @@ pub struct AppState {
 
 impl AppState {
     pub async fn new(config: AppConfig) -> Result<Self> {
+        let closegate = crate::closegate::Gate::load()?;
         // Initialize S3 client
         let aws_config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
         let s3 = S3Client::new(&aws_config);
@@ -50,6 +52,7 @@ impl AppState {
         let control = ControlPlaneClient::new(&control_url, &internal_secret);
 
         Ok(Self {
+            closegate,
             config,
             s3,
             redis,

@@ -216,6 +216,7 @@ struct AuthValidateRequest {
 /// Response from API key validation
 #[derive(Debug, Clone, Deserialize)]
 pub struct AuthValidateResponse {
+    pub key_id: Option<String>,
     pub valid: bool,
     pub tenant_id: Option<String>,
     pub rate_limits: Option<RateLimitsInfo>,

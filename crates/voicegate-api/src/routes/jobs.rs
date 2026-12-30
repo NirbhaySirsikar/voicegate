@@ -119,15 +119,40 @@ async fn delete_job(
     State(state): State<Arc<AppState>>,
     user: AuthenticatedUser,
     Path(job_id): Path<String>,
+    body: Option<Json<crate::closegate::DeleteRequest>>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<ApiError>)> {
-    handlers::jobs::delete_job(&state, &user.tenant_id, &job_id)
-        .await
-        .map(|_| StatusCode::NO_CONTENT)
-        .map_err(|e| match e {
-            voicegate_common::VoicegateError::NotFound(_) => {
-                (StatusCode::NOT_FOUND, Json(e.into()))
-            }
-            voicegate_common::VoicegateError::Conflict(_) => (StatusCode::CONFLICT, Json(e.into())),
-            _ => (StatusCode::INTERNAL_SERVER_ERROR, Json(e.into())),
-        })
+    use handlers::jobs::DeleteOutcome;
+    handlers::jobs::delete_job(
+        &state,
+        &user,
+        &job_id,
+        body.map(|Json(r)| r).unwrap_or_default(),
+    )
+    .await
+    .map(|outcome| match outcome {
+        DeleteOutcome::Deleted => StatusCode::NO_CONTENT.into_response(),
+        DeleteOutcome::Denied { reason, rule_text } => (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"reason":reason,"rule_text":rule_text})),
+        )
+            .into_response(),
+        DeleteOutcome::Held { request_id } => (
+            StatusCode::ACCEPTED,
+            Json(serde_json::json!({"request_id":request_id})),
+        )
+            .into_response(),
+        DeleteOutcome::Unavailable => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(ApiError::new(
+                "service_unavailable",
+                "Deletion approval unavailable",
+            )),
+        )
+            .into_response(),
+    })
+    .map_err(|e| match e {
+        voicegate_common::VoicegateError::NotFound(_) => (StatusCode::NOT_FOUND, Json(e.into())),
+        voicegate_common::VoicegateError::Conflict(_) => (StatusCode::CONFLICT, Json(e.into())),
+        _ => (StatusCode::INTERNAL_SERVER_ERROR, Json(e.into())),
+    })
 }

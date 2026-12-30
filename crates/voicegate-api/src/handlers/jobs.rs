@@ -136,17 +136,27 @@ pub async fn get_job(
     Ok(metadata.job)
 }
 
+pub enum DeleteOutcome {
+    Deleted,
+    Denied { reason: String, rule_text: String },
+    Held { request_id: String },
+    Unavailable,
+}
+
 /// Delete a job
 pub async fn delete_job(
     state: &AppState,
-    tenant_id: &str,
+    user: &crate::middleware::auth::AuthenticatedUser,
     job_id: &str,
-) -> Result<(), VoicegateError> {
+    request: crate::closegate::DeleteRequest,
+) -> Result<DeleteOutcome, VoicegateError> {
+    use crate::closegate::Decision;
+    let tenant_id = &user.tenant_id;
     // Get job to verify ownership and status
     let key = format!("jobs/{}/metadata.json", job_id);
     let metadata = get_job_metadata(state, &key).await?;
 
-    if metadata.tenant_id != tenant_id {
+    if &metadata.tenant_id != tenant_id {
         return Err(VoicegateError::NotFound(format!(
             "Job {} not found",
             job_id
@@ -157,6 +167,38 @@ pub async fn delete_job(
         return Err(VoicegateError::Conflict(
             "Cannot delete job in progress".to_string(),
         ));
+    }
+
+    if let Some(gate) = &state.closegate {
+        // Outside jobs/ so the evidence survives a successful delete.
+        let result = gate
+            .check(user, job_id, request, async |record| {
+                let key = format!("audit/closegate/{job_id}/{}.json", uuid::Uuid::new_v4());
+                state
+                    .s3
+                    .put_object()
+                    .bucket(&state.config.storage.bucket)
+                    .key(key)
+                    .body(ByteStream::from(serde_json::to_vec(&record)?))
+                    .content_type("application/json")
+                    .send()
+                    .await?;
+                Ok(())
+            })
+            .await;
+        match result {
+            Ok(Decision::Allow) => {}
+            Ok(Decision::Deny { reason, rule_text }) => {
+                return Ok(DeleteOutcome::Denied { reason, rule_text });
+            }
+            Ok(Decision::RequiresHumanApproval { request_id }) => {
+                return Ok(DeleteOutcome::Held { request_id });
+            }
+            Err(error) => {
+                tracing::warn!(%job_id, %error, "Closegate sign-off unavailable");
+                return Ok(DeleteOutcome::Unavailable);
+            }
+        }
     }
 
     // Delete all objects under jobs/{job_id}/
@@ -189,7 +231,7 @@ pub async fn delete_job(
 
     tracing::info!(job_id = %job_id, tenant_id = %tenant_id, "Job deleted");
 
-    Ok(())
+    Ok(DeleteOutcome::Deleted)
 }
 
 /// Helper to fetch job metadata from S3

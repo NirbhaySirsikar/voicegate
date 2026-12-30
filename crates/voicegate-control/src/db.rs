@@ -102,11 +102,16 @@ impl Database {
 
     /// Get tenant by API key
     pub fn get_tenant_by_api_key(&self, api_key: &str) -> anyhow::Result<Option<TenantRow>> {
+        Ok(self.authenticate_key(api_key)?.map(|(tenant, _)| tenant))
+    }
+
+    /// Read the non-secret key ID and its tenant in the same lookup.
+    pub fn authenticate_key(&self, api_key: &str) -> anyhow::Result<Option<(TenantRow, String)>> {
         let conn = self.conn.lock().unwrap();
         let api_key_hash = hash_api_key(api_key);
 
         let mut stmt = conn.prepare(
-            "SELECT t.id, t.email, t.monthly_limit_minutes, t.is_active, t.created_at, t.updated_at
+            "SELECT t.id, t.email, t.monthly_limit_minutes, t.is_active, t.created_at, t.updated_at, k.id
              FROM tenants t
              JOIN api_keys k ON t.id = k.tenant_id
              WHERE k.key_hash = ?1 AND k.revoked_at IS NULL AND t.is_active = 1",
@@ -114,14 +119,17 @@ impl Database {
 
         let tenant = stmt
             .query_row(params![api_key_hash], |row| {
-                Ok(TenantRow {
-                    id: row.get(0)?,
-                    email: row.get(1)?,
-                    monthly_limit_minutes: row.get(2)?,
-                    is_active: row.get(3)?,
-                    created_at: row.get(4)?,
-                    updated_at: row.get(5)?,
-                })
+                Ok((
+                    TenantRow {
+                        id: row.get(0)?,
+                        email: row.get(1)?,
+                        monthly_limit_minutes: row.get(2)?,
+                        is_active: row.get(3)?,
+                        created_at: row.get(4)?,
+                        updated_at: row.get(5)?,
+                    },
+                    row.get(6)?,
+                ))
             })
             .optional()?;
 
@@ -464,6 +472,28 @@ pub struct UsageRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closegate_actor_uses_the_authenticated_key_id() {
+        let db = Database::new(":memory:").unwrap();
+        db.migrate().unwrap();
+        let (tenant, key) = db.create_tenant("desk@example.test").unwrap();
+        let (row, id) = db.authenticate_key(&key).unwrap().unwrap();
+        assert_eq!(row.id, tenant);
+        assert!(id.starts_with("key_"));
+        assert_eq!(
+            db.conn
+                .lock()
+                .unwrap()
+                .execute(
+                    "UPDATE api_keys SET revoked_at = 1 WHERE id = ?1",
+                    params![id]
+                )
+                .unwrap(),
+            1
+        );
+        assert!(db.authenticate_key(&key).unwrap().is_none());
+    }
 
     fn columns(conn: &Connection, table: &str) -> Vec<String> {
         let mut stmt = conn

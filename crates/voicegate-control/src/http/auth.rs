@@ -19,6 +19,8 @@ pub struct ValidateRequest {
 pub struct ValidateResponse {
     pub valid: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tenant_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rate_limits: Option<RateLimitsResponse>,
@@ -50,12 +52,13 @@ pub async fn validate_api_key(
     Json(request): Json<ValidateRequest>,
 ) -> Result<Json<ValidateResponse>, StatusCode> {
     // Look up tenant by API key
-    let tenant = match state.db.get_tenant_by_api_key(&request.api_key) {
+    let (tenant, key_id) = match state.db.authenticate_key(&request.api_key) {
         Ok(Some(t)) => t,
         Ok(None) => {
             tracing::debug!(api_key_prefix = %&request.api_key[..12.min(request.api_key.len())], "API key not found");
             return Ok(Json(ValidateResponse {
                 valid: false,
+                key_id: None,
                 tenant_id: None,
                 rate_limits: None,
                 error: Some("Invalid API key".to_string()),
@@ -71,6 +74,7 @@ pub async fn validate_api_key(
     if tenant.is_active != 1 {
         return Ok(Json(ValidateResponse {
             valid: false,
+            key_id: None,
             tenant_id: Some(tenant.id),
             rate_limits: None,
             error: Some("Account is inactive".to_string()),
@@ -89,6 +93,7 @@ pub async fn validate_api_key(
 
     Ok(Json(ValidateResponse {
         valid: true,
+        key_id: Some(key_id),
         tenant_id: Some(tenant.id),
         rate_limits,
         error: None,

@@ -22,6 +22,7 @@ use crate::state::AppState;
 #[derive(Debug, Clone)]
 pub struct AuthenticatedUser {
     pub tenant_id: String,
+    pub key_id: Option<String>,
     #[allow(dead_code)] // kept for handlers that call the control plane on the caller's behalf
     pub api_key: String,
 }
@@ -98,6 +99,7 @@ impl FromRequestParts<Arc<AppState>> for AuthenticatedUser {
         })?;
 
         Ok(AuthenticatedUser {
+            key_id: auth_result.key_id,
             tenant_id,
             api_key: token.to_string(),
         })
